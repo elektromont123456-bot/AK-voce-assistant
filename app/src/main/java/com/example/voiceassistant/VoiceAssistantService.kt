@@ -26,16 +26,14 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
     .replace(Regex("\\s+"), " ")
     .trim()
 
-private fun matchesWakePhrase(normalized: String): String? {
+    private fun matchesWakePhrase(normalized: String): String? {
     val variants = listOf(
         "треш 26",
         "треш двадцать шесть",
         "треш два шесть",
         "треш 2 6",
         "треш26"
-    )
-    return variants.firstOrNull { normalized.contains(it) }
-}
+    return variants.firstOrNull { normalized.contains(it) }"
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
