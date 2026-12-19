@@ -18,11 +18,24 @@ import java.util.Locale
 
 class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
 
-    private val wakePhrases = listOf(
+    private fun normalizePhrase(input: String): String = input
+    .lowercase()
+    .replace('ё', 'е')
+    .replace('э', 'е')
+    .replace(Regex("[^a-zа-я0-9\\s]"), " ")
+    .replace(Regex("\\s+"), " ")
+    .trim()
+
+private fun matchesWakePhrase(normalized: String): String? {
+    val variants = listOf(
         "треш 26",
-        "трэш 26",
         "треш двадцать шесть",
-        "трэш двадцать шесть"
+        "треш два шесть",
+        "треш 2 6",
+        "треш26"
+    )
+    return variants.firstOrNull { normalized.contains(it) }
+}
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
