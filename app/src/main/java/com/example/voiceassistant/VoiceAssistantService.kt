@@ -33,8 +33,9 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
         "треш два шесть",
         "треш 2 6",
         "треш26"
-    return variants.firstOrNull { normalized.contains(it) }"
     )
+    return variants.firstOrNull { normalized.contains(it) }
+}
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
