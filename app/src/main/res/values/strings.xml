@@ -1,0 +1,4 @@
+<resources>
+ <string name="app_name">AK Voice Assistant</string>
+ <string name="accessibility_description">Сканирование доступных элементов и выполнение сохранённых голосовых команд.</string>
+</resources>

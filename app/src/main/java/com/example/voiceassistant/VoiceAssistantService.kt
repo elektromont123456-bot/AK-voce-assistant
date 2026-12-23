@@ -17,215 +17,85 @@ import androidx.core.app.NotificationCompat
 import java.util.Locale
 
 class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
+ private val wakePhrases = listOf("треш 26","треш двадцать шесть","треш два шесть","треш 2 6","треш26")
+ private val handler = Handler(Looper.getMainLooper())
+ private var recognizer: SpeechRecognizer? = null
+ private var tts: TextToSpeech? = null
+ private lateinit var verifier: SpeakerVerifier
+ private lateinit var executor: CommandExecutor
+ private var awaiting = false
+ private var verifying = false
+ private var destroyed = false
+ private val restart = Runnable { listen() }
+ private val timeout = Runnable { awaiting = false; notifyState("Ожидаю «треш 26»") }
 
-    private fun normalizePhrase(input: String): String = input
-    .lowercase()
-    .replace('ё', 'е')
-    .replace('э', 'е')
-    .replace(Regex("[^a-zа-я0-9\\s]"), " ")
-    .replace(Regex("\\s+"), " ")
-    .trim()
-
-    private fun matchesWakePhrase(normalized: String): String? {
-    val variants = listOf(
-        "треш 26",
-        "треш двадцать шесть",
-        "треш два шесть",
-        "треш 2 6",
-        "треш26"
-    )
-    return variants.firstOrNull { normalized.contains(it) }
-}
-
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var speechRecognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private lateinit var verifier: SpeakerVerifier
-    private lateinit var executor: CommandExecutor
-
-    private var awaitingCommand = false
-    private var isVerifyingVoice = false
-    private var isDestroyed = false
-
-    private val restartRunnable = Runnable { startListening() }
-    private val timeoutRunnable = Runnable {
-        awaitingCommand = false
-        updateNotification("Ожидаю «треш 26»")
-    }
-
-    override fun onCreate() {
-        super.onCreate()
-        verifier = SpeakerVerifier(this)
-        executor = CommandExecutor(this)
-        tts = TextToSpeech(this, this)
-
-        createNotificationChannel()
-        startForeground(1, buildNotification("Ожидаю «треш 26»"))
-
-        recreateRecognizer()
-        startListening()
-    }
-
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale("ru", "RU")
-        }
-    }
-
-    private fun recreateRecognizer() {
-        speechRecognizer?.destroy()
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-
-                override fun onError(error: Int) {
-                    if (isDestroyed || isVerifyingVoice) return
-                    if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-                        recreateRecognizer()
-                    }
-                    scheduleRestart(900)
-                }
-
-                override fun onResults(results: Bundle?) {
-                    if (isDestroyed || isVerifyingVoice) return
-                    val text = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        ?.lowercase()
-                        ?.trim()
-                        .orEmpty()
-                    handleRecognizedText(text)
-                }
-
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-        }
-    }
-
-    private fun handleRecognizedText(text: String) {
-        if (text.isEmpty()) {
-            scheduleRestart(400)
-            return
-        }
-
-        if (!awaitingCommand) {
-            val wakeWord = wakePhrases.firstOrNull { text.contains(it) }
-            if (wakeWord != null) {
-                val commandPart = text.substringAfter(wakeWord).trim()
-                if (commandPart.isNotEmpty()) {
-                    verifyVoiceThenExecute(commandPart)
-                } else {
-                    awaitingCommand = true
-                    updateNotification("Слушаю команду...")
-                    speak("Слушаю")
-                    mainHandler.removeCallbacks(timeoutRunnable)
-                    mainHandler.postDelayed(timeoutRunnable, 6000)
-                    scheduleRestart(700)
-                }
-            } else {
-                scheduleRestart(400)
-            }
-        } else {
-            mainHandler.removeCallbacks(timeoutRunnable)
-            awaitingCommand = false
-            updateNotification("Ожидаю «треш 26»")
-            verifyVoiceThenExecute(text)
-        }
-    }
-
-    private fun verifyVoiceThenExecute(command: String) {
-        if (!verifier.hasVoiceprint()) {
-            speak("Сначала запишите голос владельца")
-            scheduleRestart(1500)
-            return
-        }
-
-        // Останавливаем SpeechRecognizer на время AudioRecord, чтобы не было конфликта микрофона
-        isVerifyingVoice = true
-        mainHandler.removeCallbacks(restartRunnable)
-        try {
-            speechRecognizer?.cancel()
-        } catch (_: Exception) {
-        }
-        updateNotification("Проверяю голос владельца...")
-        speak("Повторите команду")
-
-        Thread {
-            val sample = verifier.recordAndExtractVector(2000)
-            val isOwner = sample != null && verifier.verifyVoice(sample)
-            mainHandler.post {
-                isVerifyingVoice = false
-                if (isOwner) {
-                    val reply = executor.execute(command)
-                    speak(reply)
-                } else {
-                    speak("Доступ запрещён")
-                }
-                updateNotification("Ожидаю «треш 26»")
-                scheduleRestart(1500)
-            }
-        }.start()
-    }
-
-    private fun startListening() {
-        if (isDestroyed || isVerifyingVoice) return
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-        }
-        try {
-            speechRecognizer?.startListening(intent)
-        } catch (_: Exception) {
-            recreateRecognizer()
-            scheduleRestart(1200)
-        }
-    }
-
-    private fun scheduleRestart(delayMs: Long) {
-        if (isDestroyed || isVerifyingVoice) return
-        mainHandler.removeCallbacks(restartRunnable)
-        mainHandler.postDelayed(restartRunnable, delayMs)
-    }
-
-    private fun speak(text: String) {
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "assistant_tts")
-    }
-
-    private fun createNotificationChannel() {
-        val channel = NotificationChannel(
-            "assistant_channel",
-            "Голосовой помощник",
-            NotificationManager.IMPORTANCE_LOW
-        )
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-    }
-
-    private fun buildNotification(text: String): Notification {
-        return NotificationCompat.Builder(this, "assistant_channel")
-            .setContentTitle("Треш 26")
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setOngoing(true)
-            .build()
-    }
-
-    private fun updateNotification(text: String) {
-        getSystemService(NotificationManager::class.java).notify(1, buildNotification(text))
-    }
-
-    override fun onDestroy() {
-        isDestroyed = true
-        mainHandler.removeCallbacksAndMessages(null)
-        speechRecognizer?.destroy()
-        tts?.shutdown()
-        super.onDestroy()
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
+ override fun onCreate() {
+  super.onCreate()
+  verifier = SpeakerVerifier(this); executor = CommandExecutor(this); tts = TextToSpeech(this,this)
+  getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("assistant_channel","Голосовой помощник",NotificationManager.IMPORTANCE_LOW))
+  startForeground(1, notification("Ожидаю «треш 26»"))
+  createRecognizer(); listen()
+ }
+ override fun onInit(status: Int) { if (status == TextToSpeech.SUCCESS) tts?.language = Locale("ru","RU") }
+ private fun createRecognizer() {
+  recognizer?.destroy()
+  recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+   setRecognitionListener(object: RecognitionListener {
+    override fun onReadyForSpeech(params: Bundle?) {}
+    override fun onBeginningOfSpeech() {}
+    override fun onRmsChanged(rmsdB: Float) {}
+    override fun onBufferReceived(buffer: ByteArray?) {}
+    override fun onEndOfSpeech() {}
+    override fun onError(error: Int) { if (!destroyed && !verifying) { if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) createRecognizer(); schedule(900) } }
+    override fun onResults(results: Bundle?) { if (!destroyed && !verifying) handle(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()) }
+    override fun onPartialResults(partialResults: Bundle?) {}
+    override fun onEvent(eventType: Int, params: Bundle?) {}
+   })
+  }
+ }
+ private fun handle(raw: String) {
+  val text = normalize(raw)
+  if (text.isBlank()) { schedule(400); return }
+  if (!awaiting) {
+   val wake = wakePhrases.firstOrNull { text.contains(normalize(it)) }
+   if (wake == null) { schedule(400); return }
+   val cmd = text.substringAfter(normalize(wake),"").trim()
+   if (cmd.isNotBlank()) verifyThenRun(cmd) else {
+    awaiting = true; say("Слушаю"); notifyState("Слушаю команду...")
+    handler.removeCallbacks(timeout); handler.postDelayed(timeout,7000); schedule(500)
+   }
+  } else {
+   awaiting = false; handler.removeCallbacks(timeout); verifyThenRun(text)
+  }
+ }
+ private fun verifyThenRun(command: String) {
+  if (!verifier.hasVoiceprint()) { say("Сначала запишите голос владельца"); schedule(1500); return }
+  verifying = true; handler.removeCallbacks(restart)
+  try { recognizer?.cancel() } catch (_: Exception) {}
+  notifyState("Проверяю голос владельца"); say("Повторите команду")
+  Thread {
+   val sample = verifier.recordAndExtractVector(2200)
+   val owner = sample != null && verifier.verifyVoice(sample)
+   handler.post {
+    verifying = false
+    say(if (owner) executor.execute(command) else "Доступ запрещён")
+    notifyState("Ожидаю «треш 26»"); schedule(1600)
+   }
+  }.start()
+ }
+ private fun listen() {
+  if (destroyed || verifying) return
+  val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+   putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+   putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU"); putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,false)
+  }
+  try { recognizer?.startListening(i) } catch (_: Exception) { createRecognizer(); schedule(1200) }
+ }
+ private fun schedule(ms: Long) { if (!destroyed && !verifying) { handler.removeCallbacks(restart); handler.postDelayed(restart,ms) } }
+ private fun normalize(s: String) = s.lowercase().replace('ё','е').replace(Regex("[^a-zа-я0-9\\s]")," ").replace(Regex("\\s+")," ").trim()
+ private fun say(s: String) { tts?.speak(s,TextToSpeech.QUEUE_FLUSH,null,"assistant") }
+ private fun notification(s: String): Notification = NotificationCompat.Builder(this,"assistant_channel").setContentTitle("AK Voice Assistant").setContentText(s).setSmallIcon(android.R.drawable.ic_btn_speak_now).setOngoing(true).build()
+ private fun notifyState(s: String) { getSystemService(NotificationManager::class.java).notify(1,notification(s)) }
+ override fun onDestroy() { destroyed=true; handler.removeCallbacksAndMessages(null); recognizer?.destroy(); tts?.shutdown(); super.onDestroy() }
+ override fun onBind(intent: Intent?): IBinder? = null
 }
