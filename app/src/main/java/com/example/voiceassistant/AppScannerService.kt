@@ -38,12 +38,18 @@ class AppScannerService : AccessibilityService() {
 
  private fun scan() {
   val active = rootInActiveWindow ?: return
+  val pkg = active.packageName?.toString().orEmpty()
+  // Не перезаписываем результат собственным экраном помощника: после возврата
+  // из целевого приложения его последняя карта кнопок должна остаться доступной.
+  if (pkg == packageName) { active.recycle(); return }
   val items = JSONArray()
-  collect(active, active.packageName?.toString().orEmpty(), items, 0)
-  getSharedPreferences("screen_scan", MODE_PRIVATE).edit().putString("nodes", items.toString()).apply()
+  collect(active, pkg, items, 0)
+  getSharedPreferences("screen_scan", MODE_PRIVATE).edit()
+   .putString("nodes", items.toString()).putString("package", pkg).apply()
   lastScan = System.currentTimeMillis()
   active.recycle()
  }
+
  private fun collect(n: AccessibilityNodeInfo, pkg: String, out: JSONArray, depth: Int) {
   if (depth > 25 || out.length() > 300) return
   if (n.isClickable || n.isLongClickable || n.isCheckable) {
@@ -64,6 +70,7 @@ class AppScannerService : AccessibilityService() {
    child.recycle()
   }
  }
+
  private fun executeCommand(phrase: String) {
   val saved = try { JSONArray(getSharedPreferences("voice_commands", MODE_PRIVATE).getString("commands", "[]")) } catch (_: Exception) { JSONArray() }
   for (i in 0 until saved.length()) {
@@ -78,19 +85,26 @@ class AppScannerService : AccessibilityService() {
    return
   }
  }
+
  private fun findNode(n: AccessibilityNodeInfo, c: JSONObject): AccessibilityNodeInfo? {
-  val id = c.optString("viewId"); val txt = c.optString("text"); val desc = c.optString("description")
+  val id = c.optString("viewId")
+  val txt = c.optString("text")
+  val desc = c.optString("description")
   val matches = (id.isNotBlank() && n.viewIdResourceName == id) ||
    (txt.isNotBlank() && n.text?.toString() == txt) ||
    (desc.isNotBlank() && n.contentDescription?.toString() == desc)
   if (matches && (n.isClickable || n.isLongClickable)) return AccessibilityNodeInfo.obtain(n)
   for (i in 0 until n.childCount) {
    val child = n.getChild(i) ?: continue
-   val found = findNode(child, c); child.recycle()
+   val found = findNode(child, c)
+   child.recycle()
    if (found != null) return found
   }
   return null
  }
- private fun normalize(s: String) = s.lowercase().replace('ё','е').replace(Regex("[^a-zа-я0-9 ]")," ").replace(Regex("\\s+")," ").trim()
+
+ private fun normalize(s: String) = s.lowercase().replace('ё','е')
+  .replace(Regex("[^a-zа-я0-9 ]")," ").replace(Regex("\\s+")," ").trim()
+
  companion object { const val ACTION_EXECUTE_COMMAND = "com.example.voiceassistant.EXECUTE_COMMAND" }
 }
