@@ -36,11 +36,15 @@ class CommandExecutor(private val context: Context) {
    else -> { context.sendBroadcast(Intent(AppScannerService.ACTION_EXECUTE_COMMAND).setPackage(context.packageName).putExtra("phrase",c)); "Ищу сохранённую команду" }
   }
  }
- private fun flashlight(on: Boolean): String = try {
-  val cm=context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-  val id=cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE)==true } ?: return "Вспышка не найдена"
-  cm.setTorchMode(id,on); if(on) "Фонарик включён" else "Фонарик выключен"
- } catch (_: Exception) { "Не удалось переключить фонарик" }
+ private fun flashlight(on: Boolean): String {
+  return try {
+   val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+   val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+       ?: return "Вспышка не найдена"
+   cm.setTorchMode(id,on)
+   if (on) "Фонарик включён" else "Фонарик выключен"
+  } catch (_: Exception) { "Не удалось переключить фонарик" }
+ }
  private fun volume(d: Int) { (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).adjustStreamVolume(AudioManager.STREAM_MUSIC,d,AudioManager.FLAG_SHOW_UI) }
  private fun openApp(pkg: String,name: String): String { val i=context.packageManager.getLaunchIntentForPackage(pkg) ?: return "Приложение не установлено"; return open(i,"Открываю $name") }
  private fun open(i: Intent,msg: String): String = try { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); context.startActivity(i); msg } catch (_: Exception) { "Не удалось выполнить команду" }
