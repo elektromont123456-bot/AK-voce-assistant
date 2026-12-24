@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
   val d=android.app.AlertDialog.Builder(this).setTitle("Запись голоса владельца").setView(counter).setCancelable(false).create()
   d.show()
   Thread{
-   val v=SpeakerVerifier(this).recordAndExtractVector(10000){left->runOnUiThread{if(d.isShowing)counter.text="Повторяй «треш 26»\nОсталось: $left сек."}}
+   Thread.sleep(350) // Дать Android полностью освободить микрофон после остановки распознавания.\n    val v=SpeakerVerifier(this).recordAndExtractVector(10000){left->runOnUiThread{if(d.isShowing)counter.text="Повторяй «треш 26»\nОсталось: $left сек."}}
    runOnUiThread{
     if(d.isShowing)d.dismiss()
     if(v==null){toast("Запись не получилась. Повтори в тихом месте.");resumeAssistantAfterTraining()}
@@ -117,7 +117,7 @@ class MainActivity : AppCompatActivity() {
   val d=android.app.AlertDialog.Builder(this).setTitle("Запись образца команды").setView(counter).setCancelable(false).create()
   d.show()
   Thread{
-   val v=SpeakerVerifier(this).recordAndExtractVector(4000){left->runOnUiThread{if(d.isShowing)counter.text="Произнеси «$phrase»\nОсталось: $left сек."}}
+   Thread.sleep(350) // Дать Android полностью освободить микрофон после остановки распознавания.\n    val v=SpeakerVerifier(this).recordAndExtractVector(4000){left->runOnUiThread{if(d.isShowing)counter.text="Произнеси «$phrase»\nОсталось: $left сек."}}
    runOnUiThread{
     if(d.isShowing)d.dismiss()
     if(v==null){toast("Не удалось записать образец. Проверь микрофон и повтори.");resumeAssistantAfterTraining()}
