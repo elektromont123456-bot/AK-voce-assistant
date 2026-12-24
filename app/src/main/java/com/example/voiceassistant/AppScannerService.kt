@@ -93,7 +93,7 @@ class AppScannerService : AccessibilityService() {
   val matches = (id.isNotBlank() && n.viewIdResourceName == id) ||
    (txt.isNotBlank() && n.text?.toString() == txt) ||
    (desc.isNotBlank() && n.contentDescription?.toString() == desc)
-  if (matches && (n.isClickable || n.isLongClickable)) return AccessibilityNodeInfo.obtain(n)
+  if (matches && (n.isClickable || n.isLongClickable || n.isCheckable)) return AccessibilityNodeInfo.obtain(n)
   for (i in 0 until n.childCount) {
    val child = n.getChild(i) ?: continue
    val found = findNode(child, c)
