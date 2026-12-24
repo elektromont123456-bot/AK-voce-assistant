@@ -59,6 +59,19 @@ class SpeakerVerifier(context: Context) {
   } catch (_: Exception) { null } finally { recorder.release() }
  }
 
+
+ fun similarity(candidate: DoubleArray, reference: DoubleArray): Double {
+  if (candidate.size != reference.size || candidate.isEmpty()) return 0.0
+  var dot=0.0; var aa=0.0; var bb=0.0
+  for(i in candidate.indices){dot+=candidate[i]*reference[i];aa+=candidate[i]*candidate[i];bb+=reference[i]*reference[i]}
+  val den=kotlin.math.sqrt(aa)*kotlin.math.sqrt(bb)
+  return if(den<=1e-12) 0.0 else dot/den
+ }
+ fun parseVector(raw: String): DoubleArray? {
+  val values=raw.split(",").mapNotNull{it.toDoubleOrNull()}
+  return if(values.size==26 && values.all{it.isFinite()}) values.toDoubleArray() else null
+ }
+
  fun verifyVoice(candidate: DoubleArray): Boolean {
   val owner = loadVector() ?: return false
   if (candidate.size != owner.size) return false

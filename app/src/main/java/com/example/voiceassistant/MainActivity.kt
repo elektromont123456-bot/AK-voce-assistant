@@ -18,122 +18,158 @@ class MainActivity : AppCompatActivity() {
  private lateinit var panel: LinearLayout
  private lateinit var status: TextView
  private val prefs by lazy { getSharedPreferences("voice_profile", MODE_PRIVATE) }
+ private val commandPrefs by lazy { getSharedPreferences("voice_commands", MODE_PRIVATE) }
+ private val blackPrefs by lazy { getSharedPreferences("voice_blacklist", MODE_PRIVATE) }
 
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   val scroll = ScrollView(this)
-  panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22,22,22,30) }
+  panel = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(18,18,18,30) }
   scroll.addView(panel)
-  panel.addView(TextView(this).apply { text = "AK VOICE ASSISTANT"; textSize = 25f; gravity = Gravity.CENTER })
-  status = TextView(this).apply { textSize = 16f; gravity = Gravity.CENTER; setPadding(0,14,0,14) }
-  panel.addView(status)
-  button("Записать / обновить голосовой профиль (10 секунд)") { enroll() }
-  button("Удалить голосовой профиль") {
+  panel.addView(TextView(this).apply { text="AK VOICE ASSISTANT"; textSize=27f; gravity=Gravity.CENTER; setPadding(0,8,0,8) })
+  panel.addView(TextView(this).apply { text="ГОЛОСОВОЕ УПРАВЛЕНИЕ"; textSize=15f; gravity=Gravity.CENTER })
+  status=TextView(this).apply { textSize=16f; gravity=Gravity.CENTER; setPadding(4,16,4,16) }; panel.addView(status)
+  section("1. ГОЛОСОВОЙ ПРОФИЛЬ ВЛАДЕЛЬЦА")
+  button("Записать / обновить профиль (10 секунд)") { enrollOwner() }
+  button("Удалить профиль владельца") {
    android.app.AlertDialog.Builder(this).setTitle("Удалить профиль?")
-    .setMessage("После удаления голосовое управление не будет запускаться до новой записи.")
-    .setPositiveButton("Удалить") { _,_ -> SpeakerVerifier(this).deleteVoiceprint(); refreshStatus() }
+    .setMessage("Команды останутся, но запуск помощника будет заблокирован до новой записи.")
+    .setPositiveButton("Удалить") { _,_-> SpeakerVerifier(this).deleteVoiceprint(); refreshStatus() }
     .setNegativeButton("Отмена",null).show()
   }
-  button("Включить сканирование кнопок") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-  button("Показать найденные кнопки текущего экрана") { showScanned() }
-  button("Показать установленные приложения") { showApps() }
-  button("Запустить голосовое управление") {
-   if (!SpeakerVerifier(this).hasVoiceprint()) status.text = "Сначала запиши голос владельца."
-   else ContextCompat.startForegroundService(this, Intent(this, VoiceAssistantService::class.java))
+  section("2. МОИ ГОЛОСОВЫЕ КОМАНДЫ")
+  button("＋ Записать новую команду") { addVoiceCommand() }
+  button("Список команд — изменить / удалить") { showCommands() }
+  section("3. ЧЁРНЫЙ СПИСОК")
+  button("Добавить запрещённое слово или фразу") { addBlacklistEntry() }
+  button("Просмотреть / удалить записи чёрного списка") { showBlacklist() }
+  section("4. ПРИЛОЖЕНИЯ И ИХ КНОПКИ")
+  button("Сканировать установленные приложения") { showApps() }
+  button("Включить доступ к кнопкам (Спец. возможности)") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+  button("Показать кнопки текущего приложения") { showScanned() }
+  section("5. УПРАВЛЕНИЕ ТЕЛЕФОНОМ")
+  button("＋ Добавить команду громкости / медиа / телефона") { addBuiltInCommand() }
+  section("6. ПОСТОЯННОЕ ПРОСЛУШИВАНИЕ")
+  button("▶ Запустить помощника без звуковых сигналов") {
+   if (!SpeakerVerifier(this).hasVoiceprint()) status.text="Сначала запиши голосовой профиль владельца."
+   else ContextCompat.startForegroundService(this,Intent(this,VoiceAssistantService::class.java))
   }
-  button("Остановить голосовое управление") { stopService(Intent(this, VoiceAssistantService::class.java)) }
-  button("Показать сохранённые команды") { showCommands() }
+  button("■ Остановить помощника") { stopService(Intent(this,VoiceAssistantService::class.java)) }
+  button("Обновить состояние") { refreshStatus() }
   setContentView(scroll)
-  val required = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.CALL_PHONE)
-  if (Build.VERSION.SDK_INT >= 33) required.add(Manifest.permission.POST_NOTIFICATIONS)
-  val missing = required.filter { ContextCompat.checkSelfPermission(this,it) != PackageManager.PERMISSION_GRANTED }
-  if (missing.isNotEmpty()) ActivityCompat.requestPermissions(this, missing.toTypedArray(), 100)
+  val required= mutableListOf(Manifest.permission.RECORD_AUDIO,Manifest.permission.CAMERA,Manifest.permission.CALL_PHONE)
+  if(Build.VERSION.SDK_INT>=33) required.add(Manifest.permission.POST_NOTIFICATIONS)
+  val missing=required.filter { ContextCompat.checkSelfPermission(this,it)!=PackageManager.PERMISSION_GRANTED }
+  if(missing.isNotEmpty()) ActivityCompat.requestPermissions(this,missing.toTypedArray(),100)
   refreshStatus()
  }
- override fun onResume() { super.onResume(); if (::status.isInitialized) refreshStatus() }
- private fun button(label: String, action: () -> Unit) {
-  panel.addView(Button(this).apply { text = label; setOnClickListener { action() } })
+ override fun onResume(){ super.onResume(); if(::status.isInitialized) refreshStatus() }
+ private fun section(s:String){ panel.addView(TextView(this).apply { text=s; textSize=17f; setPadding(2,18,2,5) }) }
+ private fun button(s:String,action:()->Unit){ panel.addView(Button(this).apply { text=s; isAllCaps=false; setOnClickListener { action() } }) }
+ private fun refreshStatus(){
+  val owner=if(SpeakerVerifier(this).hasVoiceprint()) "Профиль владельца: записан" else "Профиль владельца: НЕ ЗАПИСАН"
+  val a=try{JSONArray(commandPrefs.getString("commands","[]")).length()}catch(_:Exception){0}
+  val b=try{JSONArray(blackPrefs.getString("items","[]")).length()}catch(_:Exception){0}
+  val enabled=Settings.Secure.getString(contentResolver,Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+  status.text="$owner\nЗаписанных команд: $a | Чёрный список: $b\nСлужба кнопок: "+if(enabled.contains(AppScannerService::class.java.name)) "включена" else "выключена"
  }
- private fun refreshStatus() {
-  val verifier = SpeakerVerifier(this)
-  val voice = if (verifier.hasVoiceprint()) "Голосовой профиль сохранён (записей: ${verifier.sampleCount()})." else "Голосовой профиль не записан."
-  val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-  val scanner = if (enabled.contains(AppScannerService::class.java.name)) "Сканер включён" else "Сканер выключен"
-  status.text = "$voice\n$scanner"
- }
- private fun enroll() {
-  if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-   ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 100); return
-  }
-  val counter = TextView(this).apply { textSize = 22f; gravity = Gravity.CENTER; text = "Повторяй фразу «треш 26»\nОсталось: 10 сек." }
-  val dialog = android.app.AlertDialog.Builder(this).setTitle("Запись голоса владельца").setView(counter)
-   .setNegativeButton("Отмена",null).create()
-  dialog.show()
-  Thread {
-   val vector = SpeakerVerifier(this).recordAndExtractVector(10000) { remaining ->
-    runOnUiThread { if (dialog.isShowing) counter.text = "Повторяй фразу «треш 26»\nОсталось: $remaining сек." }
-   }
-   runOnUiThread {
-    if (dialog.isShowing) dialog.dismiss()
-    if (vector == null) {
-     android.app.AlertDialog.Builder(this).setMessage("Не удалось получить запись. Проверь разрешение микрофона и повтори.")
-      .setPositiveButton("OK",null).show()
-    } else {
-     android.app.AlertDialog.Builder(this).setTitle("Сохранить голосовой профиль?")
-      .setMessage("Запись завершена. Сохранить новый профиль? Старый профиль останется, если нажать «Отмена».")
-      .setPositiveButton("Сохранить") { _,_ ->
-       SpeakerVerifier(this).saveVoiceprint(vector)
-       refreshStatus()
-      }.setNegativeButton("Отмена",null).show()
-    }
-   }
+ private fun enrollOwner(){
+  if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.RECORD_AUDIO),100);return}
+  val counter=TextView(this).apply{textSize=22f;gravity=Gravity.CENTER;text="Повторяй «треш 26»\n10 сек."}
+  val d=android.app.AlertDialog.Builder(this).setTitle("Запись голоса владельца").setView(counter).setNegativeButton("Отмена",null).create(); d.show()
+  Thread{
+   val v=SpeakerVerifier(this).recordAndExtractVector(10000){left->runOnUiThread{if(d.isShowing)counter.text="Повторяй «треш 26»\nОсталось: $left сек."}}
+   runOnUiThread{if(d.isShowing)d.dismiss(); if(v==null) toast("Запись не получилась. Повтори в тихом месте.") else
+    android.app.AlertDialog.Builder(this).setTitle("Сохранить профиль?").setMessage("Сохранить новый голосовой профиль владельца?")
+     .setPositiveButton("Сохранить"){_,_->SpeakerVerifier(this).saveVoiceprint(v);refreshStatus()}.setNegativeButton("Отмена",null).show()}
   }.start()
  }
- private fun showApps() {
-  val pm = packageManager
-  val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0).distinctBy { it.activityInfo.packageName }.sortedBy { it.loadLabel(pm).toString() }
-  panel.addView(TextView(this).apply { text = "Установлено приложений: ${apps.size}"; textSize = 17f })
-  apps.forEach { a ->
-   panel.addView(Button(this).apply {
-    text = a.loadLabel(pm).toString()
-    setOnClickListener { pm.getLaunchIntentForPackage(a.activityInfo.packageName)?.let { startActivity(it) }; status.text = "Открыл приложение. Вернись сюда и загрузи найденные кнопки." }
-   })
-  }
- }
- private fun showScanned() {
-  val nodes = try { JSONArray(getSharedPreferences("screen_scan",MODE_PRIVATE).getString("nodes","[]")) } catch (_: Exception) { JSONArray() }
-  panel.addView(TextView(this).apply { text = "Найдено доступных элементов: ${nodes.length()}"; textSize = 18f })
-  for (i in 0 until nodes.length()) {
-   val n = nodes.optJSONObject(i) ?: continue
-   panel.addView(Button(this).apply { text = "${i+1}. ${n.optString("label")}"; setOnClickListener { assignCommand(n) } })
-  }
-  if (nodes.length() == 0) status.text = "Ничего не найдено. Включи службу, открой нужный экран приложения, затем вернись сюда."
- }
- private fun assignCommand(n: JSONObject) {
-  val input = EditText(this).apply { hint = "Например: нажми поиск"; setSingleLine(true) }
-  android.app.AlertDialog.Builder(this).setTitle("Назначить голосовую команду")
-   .setMessage("Элемент: ${n.optString("label")}\nПриложение: ${n.optString("packageName")}")
-   .setView(input).setPositiveButton("Сохранить") { _,_ ->
-    val phrase = normalize(input.text.toString())
-    if (phrase.isNotBlank()) {
-     val all = readCommands()
-     all.put(JSONObject().apply {
-      put("phrase",phrase); put("packageName",n.optString("packageName")); put("viewId",n.optString("viewId"))
-      put("text",n.optString("text")); put("description",n.optString("description"))
-     })
-     getSharedPreferences("voice_commands",MODE_PRIVATE).edit().putString("commands",all.toString()).apply()
-     status.text = "Команда сохранена: $phrase"
-    }
+ private fun addVoiceCommand(){
+  if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.RECORD_AUDIO),100);return}
+  val phrase=EditText(this).apply{hint="Точная команда, например: Ютуб";setSingleLine(true)}
+  val actions=arrayOf("Открыть приложение","YouTube: поиск музыки/видео","Google: поиск","Громкость громче","Громкость тише","Без звука","Воспроизведение / пауза","Следующее видео / трек","Остановить видео / музыку","Телефон: открыть набор")
+  val spinner=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,actions)}
+  val apps=installedApps()
+  val appSpinner=Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,apps.map{"${it.first}|${it.second}"})}
+  val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;addView(phrase);addView(TextView(this@MainActivity).apply{text="Действие"});addView(spinner);addView(TextView(this@MainActivity).apply{text="Приложение (для действия «Открыть приложение»)"});addView(appSpinner)}
+  android.app.AlertDialog.Builder(this).setTitle("Новая голосовая команда").setMessage("Сначала произнеси команду в микрофон. Запись станет индивидуальным образцом этой команды.")
+   .setView(box).setPositiveButton("Записать образец"){_,_->
+    val p=normalize(phrase.text.toString()); if(p.isBlank()){toast("Введи фразу команды");return@setPositiveButton}
+    val action=actions[spinner.selectedItemPosition]
+    val selected=apps.getOrNull(appSpinner.selectedItemPosition)
+    recordCommand(p,action,selected?.second.orEmpty())
    }.setNegativeButton("Отмена",null).show()
  }
- private fun showCommands() {
-  val all = readCommands()
-  panel.addView(TextView(this).apply { text = "Сохранено команд: ${all.length()}" })
-  for (i in 0 until all.length()) {
-   val c = all.optJSONObject(i) ?: continue
-   panel.addView(TextView(this).apply { text = "${c.optString("phrase")} → ${c.optString("packageName")}"; textSize = 15f })
-  }
+ private fun recordCommand(phrase:String,action:String,pkg:String){
+  val counter=TextView(this).apply{textSize=21f;gravity=Gravity.CENTER;text="Произнеси команду «$phrase»\nЗапись 4 секунды"}
+  val d=android.app.AlertDialog.Builder(this).setTitle("Запись образца команды").setView(counter).setNegativeButton("Отмена",null).create();d.show()
+  Thread{
+   val v=SpeakerVerifier(this).recordAndExtractVector(4000){left->runOnUiThread{if(d.isShowing)counter.text="Произнеси «$phrase»\nОсталось: $left сек."}}
+   runOnUiThread{if(d.isShowing)d.dismiss();if(v==null){toast("Не удалось записать образец")}else{
+    val all=readCommands(); val item=JSONObject().apply{put("phrase",phrase);put("action",action);put("packageName",pkg);put("vector",v.joinToString(","))}
+    var replaced=false
+    for(i in 0 until all.length()){val old=all.optJSONObject(i);if(old?.optString("phrase")==phrase){all.put(i,item);replaced=true;break}}
+    if(!replaced)all.put(item)
+    commandPrefs.edit().putString("commands",all.toString()).apply();refreshStatus();toast("Команда «$phrase» сохранена. Повтори запись для проверки.")
+   }}
+  }.start()
  }
- private fun readCommands() = try { JSONArray(getSharedPreferences("voice_commands",MODE_PRIVATE).getString("commands","[]")) } catch (_: Exception) { JSONArray() }
- private fun normalize(s: String) = s.lowercase().replace('ё','е').replace(Regex("[^a-zа-я0-9 ]")," ").replace(Regex("\\s+")," ").trim()
+ private fun addBuiltInCommand(){ addVoiceCommand() }
+ private fun showCommands(){
+  val a=readCommands();val labels=(0 until a.length()).map{a.optJSONObject(it)?.let{"${it.optString("phrase")} → ${it.optString("action")}"}?:""}
+  if(labels.isEmpty()){toast("Команд пока нет");return}
+  android.app.AlertDialog.Builder(this).setTitle("Мои голосовые команды").setItems(labels.toTypedArray()){_,which->
+   val item=a.optJSONObject(which)?:return@setItems
+   android.app.AlertDialog.Builder(this).setTitle(item.optString("phrase")).setItems(arrayOf("Перезаписать образец","Удалить команду")){_,choice->
+    if(choice==0)recordCommand(item.optString("phrase"),item.optString("action"),item.optString("packageName"))
+    else{a.remove(which);commandPrefs.edit().putString("commands",a.toString()).apply();refreshStatus()}
+   }.show()
+  }.show()
+ }
+ private fun addBlacklistEntry(){
+  val e=EditText(this).apply{hint="Например: привет"}
+  android.app.AlertDialog.Builder(this).setTitle("Запретить фразу").setMessage("Такая фраза никогда не будет запускать команду.").setView(e)
+   .setPositiveButton("Добавить"){_,_->val p=normalize(e.text.toString());if(p.isNotBlank()){val a=readBlacklist();if(!contains(a,p))a.put(p);blackPrefs.edit().putString("items",a.toString()).apply();refreshStatus()}}
+   .setNegativeButton("Отмена",null).show()
+ }
+ private fun showBlacklist(){
+  val a=readBlacklist();if(a.length()==0){toast("Чёрный список пуст");return}
+  android.app.AlertDialog.Builder(this).setTitle("Запрещённые фразы").setItems(Array(a.length()){a.optString(it)}){_,i->a.remove(i);blackPrefs.edit().putString("items",a.toString()).apply();refreshStatus()}.show()
+ }
+ private fun showApps(){
+  val apps=installedApps()
+  val labels=apps.map{it.first}.toTypedArray()
+  android.app.AlertDialog.Builder(this).setTitle("Установленные приложения (${apps.size})").setItems(labels){_,i->
+   val pkg=apps[i].second
+   val options=arrayOf("Открыть приложение","Показать кнопки на экране")
+   android.app.AlertDialog.Builder(this).setTitle(apps[i].first).setItems(options){_,choice->
+    if(choice==0)packageManager.getLaunchIntentForPackage(pkg)?.let{startActivity(it)}
+    else toast("Открой приложение, затем вернись и нажми «Показать кнопки текущего приложения».")
+   }.show()
+  }.show()
+ }
+ private fun installedApps():List<Pair<String,String>>{
+  val pm=packageManager
+  return pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
+   .distinctBy{it.activityInfo.packageName}.map{it.loadLabel(pm).toString() to it.activityInfo.packageName}.sortedBy{it.first.lowercase()}
+ }
+ private fun showScanned(){
+  val a=try{JSONArray(getSharedPreferences("screen_scan",MODE_PRIVATE).getString("nodes","[]"))}catch(_:Exception){JSONArray()}
+  if(a.length()==0){toast("Кнопки не найдены. Включи службу и открой приложение.");return}
+  val labels=Array(a.length()){i->val n=a.optJSONObject(i);"${i+1}. ${n?.optString("label")} "}
+  android.app.AlertDialog.Builder(this).setTitle("Кнопки текущего экрана").setItems(labels){_,i->
+   val n=a.optJSONObject(i)?:return@setItems
+   val phrase=EditText(this).apply{hint="Команда для нажатия этой кнопки"}
+   android.app.AlertDialog.Builder(this).setTitle("Назначить команду").setMessage(n.optString("label")).setView(phrase)
+    .setPositiveButton("Сохранить"){_,_->val p=normalize(phrase.text.toString());if(p.isNotBlank()){
+     val all=readCommands();all.put(JSONObject().apply{put("phrase",p);put("action","Нажать кнопку");put("packageName",n.optString("packageName"));put("viewId",n.optString("viewId"));put("text",n.optString("text"));put("description",n.optString("description"));put("vector","")})
+     commandPrefs.edit().putString("commands",all.toString()).apply();refreshStatus();toast("Команда добавлена. Для неё нужен голосовой образец через «Мои команды».")
+    }}.setNegativeButton("Отмена",null).show()
+  }.show()
+ }
+ private fun readCommands()=try{JSONArray(commandPrefs.getString("commands","[]"))}catch(_:Exception){JSONArray()}
+ private fun readBlacklist()=try{JSONArray(blackPrefs.getString("items","[]"))}catch(_:Exception){JSONArray()}
+ private fun contains(a:JSONArray,s:String)= (0 until a.length()).any{a.optString(it)==s}
+ private fun normalize(s:String)=s.lowercase().replace('ё','е').replace(Regex("[^a-zа-я0-9 ]")," ").replace(Regex("\\s+")," ").trim()
+ private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
 }
