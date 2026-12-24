@@ -56,30 +56,59 @@ class VoiceAssistantService:Service(){
   if((0 until blocked.length()).any{phrase==normalize(blocked.optString(it))}){schedule(350);return}
   val commands=readCommands()
   var match:org.json.JSONObject?=null
+  var bestScore=0.0
   for(i in 0 until commands.length()){
    val c=commands.optJSONObject(i)?:continue
-   if(normalize(c.optString("phrase"))==phrase && c.optString("vector").isNotBlank()){match=c;break}
+   val saved=normalize(c.optString("phrase"))
+   if(c.optString("vector").isBlank()) continue
+   val score=phraseMatchScore(phrase,saved)
+   if(score>bestScore){bestScore=score;match=c}
   }
-  if(match==null){schedule(350);return}
+  if(match==null || bestScore<0.82){schedule(350);return}
   verifyAndExecute(match!!)
+ }
+ private fun phraseMatchScore(spoken:String,saved:String):Double{
+  if(spoken==saved)return 1.0
+  if(spoken.isBlank()||saved.isBlank())return 0.0
+  if(spoken.contains(saved))return 0.90
+  if(saved.contains(spoken) && spoken.length>=saved.length*0.75)return 0.86
+  val a=spoken.split(" ").filter{it.isNotBlank()}
+  val b=saved.split(" ").filter{it.isNotBlank()}
+  val common=a.toSet().intersect(b.toSet()).size.toDouble()
+  val tokenScore=2.0*common/(a.toSet().size+b.toSet().size).coerceAtLeast(1)
+  val distance=editDistance(spoken,saved)
+  val charScore=1.0-distance.toDouble()/maxOf(spoken.length,saved.length)
+  return maxOf(tokenScore,charScore*0.92)
+ }
+ private fun editDistance(a:String,b:String):Int{
+  var prev=IntArray(b.length+1){it}
+  for(i in a.indices){
+   val cur=IntArray(b.length+1);cur[0]=i+1
+   for(j in b.indices)cur[j+1]=minOf(cur[j]+1,prev[j+1]+1,prev[j]+if(a[i]==b[j])0 else 1)
+   prev=cur
+  }
+  return prev[b.length]
  }
  private fun verifyAndExecute(command:org.json.JSONObject){
   busy=true;handler.removeCallbacks(restart)
-  try{recognizer?.cancel()}catch(_:Exception){}
-  notifyState("Повтори команду «${command.optString("phrase")}» сейчас")
+  // SpeechRecognizer must fully release the microphone before AudioRecord starts.
+  try{recognizer?.cancel();recognizer?.destroy()}catch(_:Exception){}
+  recognizer=null
+  notifyState("Повтори команду «${command.optString("phrase")}» после сигнала уведомления")
   Thread{
-   // User repeats the exact registered phrase once; only this command's stored voice sample can authorize it.
-   val candidate=verifier.recordAndExtractVector(4000)
+   try{Thread.sleep(700)}catch(_:InterruptedException){}
+   val candidate=verifier.recordAndExtractVector(5000)
    val reference=verifier.parseVector(command.optString("vector"))
    val score=if(candidate!=null&&reference!=null)verifier.similarity(candidate,reference) else 0.0
-   val accepted=score>=0.82
+   val accepted=score>=0.78
    handler.post{
     if(!destroyed){
      if(accepted){
-      val result=executor.executeProfileCommand(command)
+      executor.executeProfileCommand(command)
       notifyState("Команда выполнена: "+command.optString("phrase"))
-     }else notifyState("Команда не подтверждена. Ожидаю дальше.")
-     busy=false;schedule(500)
+     }else notifyState("Голос не подтверждён. Повтори команду и попробуй снова.")
+     createRecognizer()
+     busy=false;schedule(700)
     }
    }
   }.start()
