@@ -82,7 +82,8 @@ class MainActivity : AppCompatActivity() {
   val d=android.app.AlertDialog.Builder(this).setTitle("Запись голоса владельца").setView(counter).setCancelable(false).create()
   d.show()
   Thread{
-   Thread.sleep(350) // Дать Android полностью освободить микрофон после остановки распознавания.\n    val v=SpeakerVerifier(this).recordAndExtractVector(10000){left->runOnUiThread{if(d.isShowing)counter.text="Повторяй «треш 26»\nОсталось: $left сек."}}
+   Thread.sleep(350) // Дать Android полностью освободить микрофон после остановки распознавания.
+    val v=SpeakerVerifier(this).recordAndExtractVector(10000){left->runOnUiThread{if(d.isShowing)counter.text="Повторяй «треш 26»\nОсталось: $left сек."}}
    runOnUiThread{
     if(d.isShowing)d.dismiss()
     if(v==null){toast("Запись не получилась. Повтори в тихом месте.");resumeAssistantAfterTraining()}
@@ -117,7 +118,8 @@ class MainActivity : AppCompatActivity() {
   val d=android.app.AlertDialog.Builder(this).setTitle("Запись образца команды").setView(counter).setCancelable(false).create()
   d.show()
   Thread{
-   Thread.sleep(350) // Дать Android полностью освободить микрофон после остановки распознавания.\n    val v=SpeakerVerifier(this).recordAndExtractVector(4000){left->runOnUiThread{if(d.isShowing)counter.text="Произнеси «$phrase»\nОсталось: $left сек."}}
+   Thread.sleep(350) // Дать Android полностью освободить микрофон после остановки распознавания.
+    val v=SpeakerVerifier(this).recordAndExtractVector(4000){left->runOnUiThread{if(d.isShowing)counter.text="Произнеси «$phrase»\nОсталось: $left сек."}}
    runOnUiThread{
     if(d.isShowing)d.dismiss()
     if(v==null){toast("Не удалось записать образец. Проверь микрофон и повтори.");resumeAssistantAfterTraining()}
@@ -183,7 +185,7 @@ class MainActivity : AppCompatActivity() {
  private fun showScanned(){
   val a=try{JSONArray(getSharedPreferences("screen_scan",MODE_PRIVATE).getString("nodes","[]"))}catch(_:Exception){JSONArray()}
   if(a.length()==0){toast("Кнопки не найдены. Включи службу и открой приложение.");return}
-  val labels=Array(a.length()){i->val n=a.optJSONObject(i);"\${i+1}. \${n?.optString("label")} "}
+  val labels=Array(a.length()){i->val n=a.optJSONObject(i);"${i+1}. ${n?.optString("label")} "}
   android.app.AlertDialog.Builder(this).setTitle("Кнопки текущего экрана").setItems(labels){_,i->
    val n=a.optJSONObject(i)?:return@setItems
    val phrase=EditText(this).apply{hint="Команда для нажатия этой кнопки"}
