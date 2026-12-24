@@ -27,12 +27,18 @@ class MainActivity : AppCompatActivity() {
   panel.addView(TextView(this).apply { text = "AK VOICE ASSISTANT"; textSize = 25f; gravity = Gravity.CENTER })
   status = TextView(this).apply { textSize = 16f; gravity = Gravity.CENTER; setPadding(0,14,0,14) }
   panel.addView(status)
-  button("Записать голос владельца (10 секунд)") { enroll() }
+  button("Записать / обновить голосовой профиль (10 секунд)") { enroll() }
+  button("Удалить голосовой профиль") {
+   android.app.AlertDialog.Builder(this).setTitle("Удалить профиль?")
+    .setMessage("После удаления голосовое управление не будет запускаться до новой записи.")
+    .setPositiveButton("Удалить") { _,_ -> SpeakerVerifier(this).deleteVoiceprint(); refreshStatus() }
+    .setNegativeButton("Отмена",null).show()
+  }
   button("Включить сканирование кнопок") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
   button("Показать найденные кнопки текущего экрана") { showScanned() }
   button("Показать установленные приложения") { showApps() }
   button("Запустить голосовое управление") {
-   if (!prefs.contains("owner_vector")) status.text = "Сначала запиши голос владельца."
+   if (!SpeakerVerifier(this).hasVoiceprint()) status.text = "Сначала запиши голос владельца."
    else ContextCompat.startForegroundService(this, Intent(this, VoiceAssistantService::class.java))
   }
   button("Остановить голосовое управление") { stopService(Intent(this, VoiceAssistantService::class.java)) }
@@ -45,12 +51,12 @@ class MainActivity : AppCompatActivity() {
   refreshStatus()
  }
  override fun onResume() { super.onResume(); if (::status.isInitialized) refreshStatus() }
-
  private fun button(label: String, action: () -> Unit) {
   panel.addView(Button(this).apply { text = label; setOnClickListener { action() } })
  }
  private fun refreshStatus() {
-  val voice = if (prefs.contains("owner_vector")) "Профиль голоса сохранён" else "Профиль голоса не записан"
+  val verifier = SpeakerVerifier(this)
+  val voice = if (verifier.hasVoiceprint()) "Голосовой профиль сохранён (записей: ${verifier.sampleCount()})." else "Голосовой профиль не записан."
   val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
   val scanner = if (enabled.contains(AppScannerService::class.java.name)) "Сканер включён" else "Сканер выключен"
   status.text = "$voice\n$scanner"
@@ -59,13 +65,27 @@ class MainActivity : AppCompatActivity() {
   if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
    ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 100); return
   }
-  val counter = TextView(this).apply { textSize = 24f; gravity = Gravity.CENTER; text = "Говори обычным голосом" }
-  val dialog = android.app.AlertDialog.Builder(this).setTitle("Запись профиля").setView(counter).setNegativeButton("Отмена",null).create()
+  val counter = TextView(this).apply { textSize = 22f; gravity = Gravity.CENTER; text = "Повторяй фразу «треш 26»\nОсталось: 10 сек." }
+  val dialog = android.app.AlertDialog.Builder(this).setTitle("Запись голоса владельца").setView(counter)
+   .setNegativeButton("Отмена",null).create()
   dialog.show()
   Thread {
-   for (s in 10 downTo 1) { runOnUiThread { counter.text = "Говори обычным голосом\nОсталось: $s сек." }; Thread.sleep(1000) }
-   SpeakerVerifier(this).enrollSample(10000) { ok, count ->
-    runOnUiThread { if (dialog.isShowing) dialog.dismiss(); status.text = if (ok) "Голосовой профиль сохранён. Образцов: $count" else "Запись не удалась. Проверь микрофон." }
+   val vector = SpeakerVerifier(this).recordAndExtractVector(10000) { remaining ->
+    runOnUiThread { if (dialog.isShowing) counter.text = "Повторяй фразу «треш 26»\nОсталось: $remaining сек." }
+   }
+   runOnUiThread {
+    if (dialog.isShowing) dialog.dismiss()
+    if (vector == null) {
+     android.app.AlertDialog.Builder(this).setMessage("Не удалось получить запись. Проверь разрешение микрофона и повтори.")
+      .setPositiveButton("OK",null).show()
+    } else {
+     android.app.AlertDialog.Builder(this).setTitle("Сохранить голосовой профиль?")
+      .setMessage("Запись завершена. Сохранить новый профиль? Старый профиль останется, если нажать «Отмена».")
+      .setPositiveButton("Сохранить") { _,_ ->
+       SpeakerVerifier(this).saveVoiceprint(vector)
+       refreshStatus()
+      }.setNegativeButton("Отмена",null).show()
+    }
    }
   }.start()
  }
@@ -85,10 +105,7 @@ class MainActivity : AppCompatActivity() {
   panel.addView(TextView(this).apply { text = "Найдено доступных элементов: ${nodes.length()}"; textSize = 18f })
   for (i in 0 until nodes.length()) {
    val n = nodes.optJSONObject(i) ?: continue
-   panel.addView(Button(this).apply {
-    text = "${i+1}. ${n.optString("label")}"
-    setOnClickListener { assignCommand(n) }
-   })
+   panel.addView(Button(this).apply { text = "${i+1}. ${n.optString("label")}"; setOnClickListener { assignCommand(n) } })
   }
   if (nodes.length() == 0) status.text = "Ничего не найдено. Включи службу, открой нужный экран приложения, затем вернись сюда."
  }

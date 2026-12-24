@@ -70,24 +70,38 @@ class VoiceAssistantService : Service(), TextToSpeech.OnInitListener {
  }
  private fun verifyThenRun(command: String) {
   if (!verifier.hasVoiceprint()) { say("Сначала запишите голос владельца"); schedule(1500); return }
-  verifying = true; handler.removeCallbacks(restart)
+  verifying = true
+  awaiting = false
+  handler.removeCallbacks(restart)
+  handler.removeCallbacks(timeout)
   try { recognizer?.cancel() } catch (_: Exception) {}
-  notifyState("Проверяю голос владельца"); say("Повторите команду")
-  Thread {
-   val sample = verifier.recordAndExtractVector(2200)
-   val owner = sample != null && verifier.verifyVoice(sample)
-   handler.post {
-    verifying = false
-    say(if (owner) executor.execute(command) else "Доступ запрещён")
-    notifyState("Ожидаю «треш 26»"); schedule(1600)
-   }
-  }.start()
+  notifyState("Проверка голоса владельца")
+  say("Для подтверждения повтори фразу треш двадцать шесть")
+  // Give text-to-speech time to finish before opening the microphone.
+  handler.postDelayed({
+   Thread {
+    val sample = verifier.recordAndExtractVector(3600)
+    val owner = sample != null && verifier.verifyVoice(sample)
+    handler.post {
+     verifying = false
+     if (owner) {
+      notifyState("Голос подтверждён")
+      say(executor.execute(command))
+     } else {
+      notifyState("Доступ запрещён: голос не совпал")
+      say("Доступ запрещён. Голос не совпал")
+     }
+     handler.postDelayed({ notifyState("Ожидаю «треш 26»"); schedule(900) }, 900)
+    }
+   }.start()
+  }, 1400)
  }
  private fun listen() {
   if (destroyed || verifying) return
   val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-   putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU"); putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,false)
+   putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ru-RU")
+   putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,false)
   }
   try { recognizer?.startListening(i) } catch (_: Exception) { createRecognizer(); schedule(1200) }
  }
