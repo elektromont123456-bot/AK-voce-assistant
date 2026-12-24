@@ -55,7 +55,10 @@ class SpeakerVerifier(context: Context) {
     if (left != lastSeconds) { lastSeconds = left; onProgress(left) }
    }
    recorder.stop()
-   if (count < sampleRate * 2) null else extractMfccStatistics(samples, count)
+   if (count < sampleRate / 3) null else {
+    val voiced = trimSilence(samples, count)
+    if (voiced.size < sampleRate / 4) null else extractMfccStatistics(voiced, voiced.size)
+   }
   } catch (_: Exception) { null } finally { recorder.release() }
  }
 
@@ -76,6 +79,30 @@ class SpeakerVerifier(context: Context) {
   val owner = loadVector() ?: return false
   if (candidate.size != owner.size) return false
   return cosine(owner, candidate) >= threshold
+ }
+
+ private fun trimSilence(input: ShortArray, count: Int): ShortArray {
+  // Exclude silence around short spoken commands.
+  val frame = 320
+  val energies = ArrayList<Double>()
+  var peak = 0.0
+  var pos = 0
+  while (pos + frame <= count) {
+   var sum = 0.0
+   for (i in pos until pos + frame) { val v=input[i].toDouble(); sum += v*v }
+   val rms = sqrt(sum / frame)
+   energies.add(rms)
+   if (rms > peak) peak = rms
+   pos += frame
+  }
+  if (energies.isEmpty()) return input.copyOf(count)
+  val gate = max(180.0, peak * 0.10)
+  val first = energies.indexOfFirst { it >= gate }
+  val last = energies.indexOfLast { it >= gate }
+  if (first < 0 || last < first) return input.copyOf(count)
+  val start = ((first - 5).coerceAtLeast(0)) * frame
+  val end = (((last + 6).coerceAtMost(energies.size)) * frame).coerceAtMost(count)
+  return input.copyOfRange(start, end)
  }
 
  private fun extractMfccStatistics(pcm: ShortArray, count: Int): DoubleArray? {

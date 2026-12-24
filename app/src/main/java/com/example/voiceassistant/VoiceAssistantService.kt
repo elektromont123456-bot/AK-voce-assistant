@@ -66,13 +66,13 @@ class VoiceAssistantService:Service(){
  private fun verifyAndExecute(command:org.json.JSONObject){
   busy=true;handler.removeCallbacks(restart)
   try{recognizer?.cancel()}catch(_:Exception){}
-  notifyState("Проверяю образ команды")
+  notifyState("Повтори команду «${command.optString("phrase")}» сейчас")
   Thread{
    // User repeats the exact registered phrase once; only this command's stored voice sample can authorize it.
-   val candidate=verifier.recordAndExtractVector(3200)
+   val candidate=verifier.recordAndExtractVector(4000)
    val reference=verifier.parseVector(command.optString("vector"))
    val score=if(candidate!=null&&reference!=null)verifier.similarity(candidate,reference) else 0.0
-   val accepted=score>=0.90
+   val accepted=score>=0.82
    handler.post{
     if(!destroyed){
      if(accepted){

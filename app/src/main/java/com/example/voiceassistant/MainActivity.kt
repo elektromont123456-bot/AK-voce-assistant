@@ -2,6 +2,7 @@ package com.example.voiceassistant
 
 import android.Manifest
 import android.content.Intent
+import android.app.ActivityManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -20,6 +21,7 @@ class MainActivity : AppCompatActivity() {
  private val prefs by lazy { getSharedPreferences("voice_profile", MODE_PRIVATE) }
  private val commandPrefs by lazy { getSharedPreferences("voice_commands", MODE_PRIVATE) }
  private val blackPrefs by lazy { getSharedPreferences("voice_blacklist", MODE_PRIVATE) }
+ private var restartAssistantAfterTraining = false
 
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
@@ -75,13 +77,21 @@ class MainActivity : AppCompatActivity() {
  }
  private fun enrollOwner(){
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.RECORD_AUDIO),100);return}
+  pauseAssistantForTraining()
   val counter=TextView(this).apply{textSize=22f;gravity=Gravity.CENTER;text="Повторяй «треш 26»\n10 сек."}
-  val d=android.app.AlertDialog.Builder(this).setTitle("Запись голоса владельца").setView(counter).setNegativeButton("Отмена",null).create(); d.show()
+  val d=android.app.AlertDialog.Builder(this).setTitle("Запись голоса владельца").setView(counter).setCancelable(false).create()
+  d.show()
   Thread{
    val v=SpeakerVerifier(this).recordAndExtractVector(10000){left->runOnUiThread{if(d.isShowing)counter.text="Повторяй «треш 26»\nОсталось: $left сек."}}
-   runOnUiThread{if(d.isShowing)d.dismiss(); if(v==null) toast("Запись не получилась. Повтори в тихом месте.") else
-    android.app.AlertDialog.Builder(this).setTitle("Сохранить профиль?").setMessage("Сохранить новый голосовой профиль владельца?")
-     .setPositiveButton("Сохранить"){_,_->SpeakerVerifier(this).saveVoiceprint(v);refreshStatus()}.setNegativeButton("Отмена",null).show()}
+   runOnUiThread{
+    if(d.isShowing)d.dismiss()
+    if(v==null){toast("Запись не получилась. Повтори в тихом месте.");resumeAssistantAfterTraining()}
+    else android.app.AlertDialog.Builder(this).setTitle("Сохранить профиль?")
+     .setMessage("Сохранить новый голосовой профиль владельца?")
+     .setPositiveButton("Сохранить"){_,_->SpeakerVerifier(this).saveVoiceprint(v);refreshStatus();resumeAssistantAfterTraining()}
+     .setNegativeButton("Отмена"){_,_->resumeAssistantAfterTraining()}
+     .setOnCancelListener{resumeAssistantAfterTraining()}.show()
+   }
   }.start()
  }
  private fun addVoiceCommand(){
@@ -100,18 +110,35 @@ class MainActivity : AppCompatActivity() {
     recordCommand(p,action,selected?.second.orEmpty())
    }.setNegativeButton("Отмена",null).show()
  }
- private fun recordCommand(phrase:String,action:String,pkg:String){
-  val counter=TextView(this).apply{textSize=21f;gravity=Gravity.CENTER;text="Произнеси команду «$phrase»\nЗапись 4 секунды"}
-  val d=android.app.AlertDialog.Builder(this).setTitle("Запись образца команды").setView(counter).setNegativeButton("Отмена",null).create();d.show()
+ private fun recordCommand(phrase:String,action:String,pkg:String,target:JSONObject?=null){
+  // Pause SpeechRecognizer before AudioRecord enrollment to release microphone.
+  pauseAssistantForTraining()
+  val counter=TextView(this).apply{textSize=21f;gravity=Gravity.CENTER;text="Произнеси только «$phrase»\nЗапись до 4 секунд"}
+  val d=android.app.AlertDialog.Builder(this).setTitle("Запись образца команды").setView(counter).setCancelable(false).create()
+  d.show()
   Thread{
    val v=SpeakerVerifier(this).recordAndExtractVector(4000){left->runOnUiThread{if(d.isShowing)counter.text="Произнеси «$phrase»\nОсталось: $left сек."}}
-   runOnUiThread{if(d.isShowing)d.dismiss();if(v==null){toast("Не удалось записать образец")}else{
-    val all=readCommands(); val item=JSONObject().apply{put("phrase",phrase);put("action",action);put("packageName",pkg);put("vector",v.joinToString(","))}
-    var replaced=false
-    for(i in 0 until all.length()){val old=all.optJSONObject(i);if(old?.optString("phrase")==phrase){all.put(i,item);replaced=true;break}}
-    if(!replaced)all.put(item)
-    commandPrefs.edit().putString("commands",all.toString()).apply();refreshStatus();toast("Команда «$phrase» сохранена. Повтори запись для проверки.")
-   }}
+   runOnUiThread{
+    if(d.isShowing)d.dismiss()
+    if(v==null){toast("Не удалось записать образец. Проверь микрофон и повтори.");resumeAssistantAfterTraining()}
+    else{
+     val all=readCommands()
+     val item=JSONObject().apply{
+      put("phrase",phrase);put("action",action);put("packageName",pkg);put("vector",v.joinToString(","))
+      if(target!=null){put("viewId",target.optString("viewId"));put("text",target.optString("text"));put("description",target.optString("description"));put("className",target.optString("className"))}
+     }
+     var replaced=false
+     for(i in 0 until all.length()){
+      val old=all.optJSONObject(i)
+      if(old?.optString("phrase")==phrase){all.put(i,item);replaced=true;break}
+     }
+     if(!replaced)all.put(item)
+     commandPrefs.edit().putString("commands",all.toString()).apply()
+     refreshStatus()
+     toast("Команда «$phrase» сохранена. Всего команд: ${all.length()}")
+     resumeAssistantAfterTraining()
+    }
+   }
   }.start()
  }
  private fun addBuiltInCommand(){ addVoiceCommand() }
@@ -121,7 +148,7 @@ class MainActivity : AppCompatActivity() {
   android.app.AlertDialog.Builder(this).setTitle("Мои голосовые команды").setItems(labels.toTypedArray()){_,which->
    val item=a.optJSONObject(which)?:return@setItems
    android.app.AlertDialog.Builder(this).setTitle(item.optString("phrase")).setItems(arrayOf("Перезаписать образец","Удалить команду")){_,choice->
-    if(choice==0)recordCommand(item.optString("phrase"),item.optString("action"),item.optString("packageName"))
+    if(choice==0)recordCommand(item.optString("phrase"),item.optString("action"),item.optString("packageName"),item)
     else{a.remove(which);commandPrefs.edit().putString("commands",a.toString()).apply();refreshStatus()}
    }.show()
   }.show()
@@ -156,16 +183,30 @@ class MainActivity : AppCompatActivity() {
  private fun showScanned(){
   val a=try{JSONArray(getSharedPreferences("screen_scan",MODE_PRIVATE).getString("nodes","[]"))}catch(_:Exception){JSONArray()}
   if(a.length()==0){toast("Кнопки не найдены. Включи службу и открой приложение.");return}
-  val labels=Array(a.length()){i->val n=a.optJSONObject(i);"${i+1}. ${n?.optString("label")} "}
+  val labels=Array(a.length()){i->val n=a.optJSONObject(i);"\${i+1}. \${n?.optString("label")} "}
   android.app.AlertDialog.Builder(this).setTitle("Кнопки текущего экрана").setItems(labels){_,i->
    val n=a.optJSONObject(i)?:return@setItems
    val phrase=EditText(this).apply{hint="Команда для нажатия этой кнопки"}
-   android.app.AlertDialog.Builder(this).setTitle("Назначить команду").setMessage(n.optString("label")).setView(phrase)
-    .setPositiveButton("Сохранить"){_,_->val p=normalize(phrase.text.toString());if(p.isNotBlank()){
-     val all=readCommands();all.put(JSONObject().apply{put("phrase",p);put("action","Нажать кнопку");put("packageName",n.optString("packageName"));put("viewId",n.optString("viewId"));put("text",n.optString("text"));put("description",n.optString("description"));put("vector","")})
-     commandPrefs.edit().putString("commands",all.toString()).apply();refreshStatus();toast("Команда добавлена. Для неё нужен голосовой образец через «Мои команды».")
+   android.app.AlertDialog.Builder(this).setTitle("Назначить голосовую команду").setMessage(n.optString("label")).setView(phrase)
+    .setPositiveButton("Записать образец"){_,_->val p=normalize(phrase.text.toString());if(p.isNotBlank()){
+     recordCommand(p,"Нажать кнопку",n.optString("packageName"),n)
     }}.setNegativeButton("Отмена",null).show()
   }.show()
+ }
+ private fun pauseAssistantForTraining(){
+  restartAssistantAfterTraining=isServiceRunning(VoiceAssistantService::class.java)
+  if(restartAssistantAfterTraining) stopService(Intent(this,VoiceAssistantService::class.java))
+ }
+ private fun resumeAssistantAfterTraining(){
+  if(restartAssistantAfterTraining){
+   restartAssistantAfterTraining=false
+   if(SpeakerVerifier(this).hasVoiceprint()) ContextCompat.startForegroundService(this,Intent(this,VoiceAssistantService::class.java))
+  }
+ }
+ @Suppress("DEPRECATION")
+ private fun isServiceRunning(serviceClass:Class<*>):Boolean{
+  val manager=getSystemService(ACTIVITY_SERVICE) as ActivityManager
+  return manager.getRunningServices(Int.MAX_VALUE).any{it.service.className==serviceClass.name}
  }
  private fun readCommands()=try{JSONArray(commandPrefs.getString("commands","[]"))}catch(_:Exception){JSONArray()}
  private fun readBlacklist()=try{JSONArray(blackPrefs.getString("items","[]"))}catch(_:Exception){JSONArray()}
